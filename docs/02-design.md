@@ -148,12 +148,14 @@ Added 2026-09-30 at the SAP team's request, and a deliberate exception to `IC-01
 |---|---|---|
 | Format | JSON | Taken as given (`SAP_LOG_API_FORMAT=json`). The request body — `{"IT_SALEORDERS":[{"VBELN":"…"}]}` — is still our assumption from the table name. |
 | Endpoint | `LV_URL = https://api.thirdparty.com/salesorder` | **Not accepted.** `LV_URL` and `lo_http_client` are ABAP variable names, and the host is a public third-party service, not an SAP system. It reads as the address `ZEE_API_LOG` calls *out* to, not the address the Business Command Centre calls *in* on. Left unset on purpose. |
-| User | `BODS02` | Staged in `SAP_LOG_API_USER`. This is a Data Services (ETL) user name; a dedicated technical user is preferable to sharing one. No password was given. |
+| User | `Zarrar01` (was `BODS02`) | Staged in `SAP_LOG_API_USER`. Replaced on 2026-11-30, when the SAP team moved to a new server (`49.200.4.238`). No password was given. |
 | Client | `800` | Staged in `SAP_CLIENT`, read as the SAP client (the reply paired it with `lo_http_client`). Unconfirmed; and `sap-client` only means something to an SAP ICF service. |
 | Returns | `LV_VBELN` (sales orders) | Stored verbatim with each call, so no mapping is needed until the real shape is known. |
 | Writes on the SAP side? | not answered | Open. Decides whether the call may be repeated freely. |
 | Auth type / secret | not answered | Open. Basic auth is implemented; certificate or OAuth is not. |
 | Reachability (VPN / Cloud Connector) | not answered | Open. |
+
+**New SAP server (2026-11-30).** The SAP team moved from `103.44.1.206` to `49.200.4.238`, with the SAP user `Zarrar01`. Both `SAP_LOG_API_USER` (our calls to SAP) and `SAP_API_USER` (the Basic-login name SAP uses to call us) are now `Zarrar01`. `SAP_API_ALLOWED_IPS` is left empty on purpose: the tap-to-download CSV links are also opened from phones and office connections, which an SAP-only list would turn away. If the list is switched on, it must hold both addresses until the old server is retired: `103.44.1.206,49.200.4.238`. The connectivity notes below describe the old server.
 
 **Which SAP object (2026-10-05).** The name is now `SAP_LOG_API_NAME` (default `ZEE_API_LOG`) rather than a constant, so the SAP team can point the same screen at another object — `ZEE_TEST_PROG` for testing — without a code change. It names the SOAP operation and labels the call on screen and in the audit trail; it is checked at start-up (letters, digits, underscores) because it is written into XML. The request body is still `IT_SALEORDERS` / `VBELN`, the only interface we know; if `ZEE_TEST_PROG` takes different parameters, the body will need adjusting.
 
