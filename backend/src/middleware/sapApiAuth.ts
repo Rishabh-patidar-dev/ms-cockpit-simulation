@@ -103,6 +103,14 @@ export function orderTokenMatches(req: Pick<Request, 'method' | 'path' | 'query'
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * One line per accepted call, so a working SAP connection shows up in the logs and not only a failing one.
+ * The path only: req.path leaves out the query string, so a link's ?token= is never written down.
+ */
+function logAccepted(req: Request, via: 'key' | 'link') {
+  log.info({ ...callerTrace(req), method: req.method, path: req.path, via }, 'SAP API call accepted');
+}
+
 // Ten wrong keys from one address in ten minutes and it is turned away for the rest of the window.
 const WINDOW_MS = 10 * 60_000;
 const MAX_FAILURES = 10;
@@ -139,6 +147,7 @@ export function sapApiAuth(req: Request, res: Response, next: NextFunction) {
   // A tap-to-download link: that one order's CSV, no login. Everything else still needs the key.
   if (orderTokenMatches(req, env.SAP_API_KEY)) {
     res.locals.sapApiAuthed = true;
+    logAccepted(req, 'link');
     return next();
   }
 
@@ -160,5 +169,6 @@ export function sapApiAuth(req: Request, res: Response, next: NextFunction) {
   }
   failures.delete(ip);
   res.locals.sapApiAuthed = true;
+  logAccepted(req, 'key');
   next();
 }

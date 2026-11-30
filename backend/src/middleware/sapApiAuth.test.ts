@@ -7,6 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../db/client.js', () => ({ prisma: {} }));
 
+// What the middleware writes to the log, so a test can read the "accepted" line back.
+const logged = vi.hoisted(() => [] as { level: string; obj: Record<string, unknown>; msg: string }[]);
+vi.mock('../lib/logger.js', () => {
+  const at = (level: string) => (obj: Record<string, unknown>, msg: string) => logged.push({ level, obj, msg });
+  const sink = { info: at('info'), warn: at('warn'), error: at('error'), debug: at('debug') };
+  return { logger: { ...sink, child: () => sink }, childLogger: () => sink };
+});
+
 const KEY = 'k'.repeat(10) + 'sap-test-key-0123456789';
 const ENV = ['SAP_API_KEY', 'SAP_API_ALLOWED_IPS', 'TRUST_PROXY', 'SAP_API_USER'];
 
@@ -273,5 +281,33 @@ describe('tap-to-download links', () => {
   it('the key still works on its own', async () => {
     const { app } = await tokenApp();
     expect((await request(app).get('/sap/orders/PO-ABC/csv').auth('sap', KEY)).status).toBe(200);
+  });
+});
+
+describe('the log line of an accepted call', () => {
+  beforeEach(() => {
+    logged.length = 0;
+  });
+
+  it('records who called, what and how, so a working SAP connection is visible in the logs', async () => {
+    const { app } = await load({ SAP_API_KEY: KEY });
+    await request(app).get('/probe').set('X-API-Key', KEY);
+    const line = logged.find((l) => l.msg === 'SAP API call accepted');
+    expect(line?.obj).toMatchObject({ method: 'GET', path: '/probe', via: 'key' });
+    expect(line?.obj).toHaveProperty('ip');
+  });
+
+  it("never writes a link's token down, and a turned-away call is not logged as accepted", async () => {
+    const loaded = await load({ SAP_API_KEY: KEY });
+    const app = express();
+    app.use('/sap', loaded.sapApiAuth);
+    app.get('/sap/orders/:id/csv', (_req, res) => res.send('ok'));
+    const token = loaded.orderCsvToken('PO-ABC', KEY);
+    await request(app).get(`/sap/orders/PO-ABC/csv?token=${token}`);
+    await request(app).get('/sap/orders/PO-ABC/csv?token=deadbeef');
+    const accepted = logged.filter((l) => l.msg === 'SAP API call accepted');
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]!.obj).toMatchObject({ path: '/orders/PO-ABC/csv', via: 'link' });
+    expect(JSON.stringify(logged)).not.toContain(token);
   });
 });
