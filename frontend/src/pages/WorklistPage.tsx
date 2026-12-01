@@ -622,25 +622,25 @@ export function WorklistPage() {
                           )}
                         </td>
                       )}
-                      <td>
+                      <td className="c-state">
                         <StatusBadge status={r.status} />
                         {r.currentAttempt > 1 && <span className="sub mono">attempt {r.currentAttempt}</span>}
                       </td>
-                      <td style={{ fontWeight: 500 }}>{r.header?.poNumber ?? <span className="faint">—</span>}</td>
-                      <td>
+                      <td className="c-po" style={{ fontWeight: 500 }}>{r.header?.poNumber ?? <span className="faint">—</span>}</td>
+                      <td className="c-cust">
                         {r.header?.customerName ?? <span className="faint">—</span>}
                         {r.header?.customerCode && <span className="sub mono">{r.header.customerCode}</span>}
                       </td>
-                      <td className="num tnum">{r.header?._count.lineItems ?? 0}</td>
-                      <td className="num tnum">
+                      <td className="num tnum c-lines">{r.header?._count.lineItems ?? 0}</td>
+                      <td className="num tnum c-value">
                         {r.header?.poTotalValue ? (
                           <>{r.header.poTotalValue} <span className="faint">{r.header.currency ?? ''}</span></>
                         ) : (
                           <span className="faint">—</span>
                         )}
                       </td>
-                      <td className="mono">{r.soNumber ?? <span className="faint">—</span>}</td>
-                      <td className="num tnum">
+                      <td className={`mono c-so${r.soNumber ? '' : ' is-empty'}`}>{r.soNumber ?? <span className="faint">—</span>}</td>
+                      <td className="num tnum c-sov">
                         {r.salesOrder ? (
                           <>{r.salesOrder.value} <span className="faint">{r.salesOrder.currency}</span></>
                         ) : (
@@ -648,7 +648,7 @@ export function WorklistPage() {
                         )}
                       </td>
                       {canBulk && (
-                        <td>
+                        <td className="c-bulk">
                           {verdicts?.[r.id] ? (
                             verdicts[r.id]!.clean ? (
                               <span className="ready"><span aria-hidden="true">✓</span> Ready</span>
@@ -662,12 +662,12 @@ export function WorklistPage() {
                           )}
                         </td>
                       )}
-                      <td className="muted">
+                      <td className="muted c-by">
                         {r.uploadedBy.name}
                         {r.intakeEmail && <span className="sub" title="Received by email from this sender">✉ {r.intakeEmail.fromAddress}</span>}
                       </td>
-                      <td className="mono faint" title={r.correlationId}>{r.correlationId.slice(0, 11)}…</td>
-                      <td className="num muted tnum">{ago(r.statusChangedAt)}</td>
+                      <td className="mono faint c-corr" title={r.correlationId}>{r.correlationId.slice(0, 11)}…</td>
+                      <td className="num muted tnum c-age">{ago(r.statusChangedAt)}</td>
                     </tr>
                   );
                 })}

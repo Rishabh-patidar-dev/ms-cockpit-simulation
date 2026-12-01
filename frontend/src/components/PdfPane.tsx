@@ -56,6 +56,13 @@ export function PdfPane({
         <div className="spacer" />
         {url && <a href={url} target="_blank" rel="noreferrer">Open</a>}
       </div>
+      {/* A phone's browser shows an embedded PDF as one blank or first-page box, so on a phone the
+          document opens in the browser's own viewer instead (CSS hides the frame there). */}
+      {url && !error && (
+        <a className="doc-phone" href={url} target="_blank" rel="noreferrer">
+          Open the {isSo ? 'Sales Order' : 'PO'} PDF
+        </a>
+      )}
       {error ? (
         <div className="empty">{error}</div>
       ) : url ? (
