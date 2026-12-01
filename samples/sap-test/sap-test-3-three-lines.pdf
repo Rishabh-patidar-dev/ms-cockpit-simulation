@@ -1,0 +1,81 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 2750 >>
+stream
+BT /F2 18 Tf 1 0 0 1 50 800 Tm (PURCHASE ORDER) Tj ET
+BT /F2 11 Tf 1 0 0 1 50 772 Tm (Shree Demo Industries Pvt Ltd) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 757 Tm (Plot 14, MIDC Industrial Area, Bhosari, Pune 411026, Maharashtra, India) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 744 Tm (GSTIN: 27AABCS1234D1Z5  ·  purchase@shreedemo.example) Tj ET
+BT /F2 9 Tf 1 0 0 1 50 721 Tm (PO Number: 6100000203) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 708 Tm (PO Date: 30/11/2026) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 695 Tm (Requested Delivery Date: 20/12/2026) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 682 Tm (Currency: INR) Tj ET
+BT /F2 9 Tf 1 0 0 1 50 661 Tm (Supplier:) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 648 Tm (Millennium Semiconductors India Pvt Ltd) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 635 Tm (Pune, Maharashtra, India) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 614 Tm (Ship to: Shree Demo Industries Pvt Ltd, Plant 1710, Pune) Tj ET
+BT /F2 9 Tf 1 0 0 1 50 587 Tm (Item) Tj ET
+BT /F2 9 Tf 1 0 0 1 85 587 Tm (Material) Tj ET
+BT /F2 9 Tf 1 0 0 1 190 587 Tm (Description) Tj ET
+BT /F2 9 Tf 1 0 0 1 380.2958 587 Tm (Qty) Tj ET
+BT /F2 9 Tf 1 0 0 1 405 587 Tm (Unit) Tj ET
+BT /F2 9 Tf 1 0 0 1 449.0437 587 Tm (Unit Price) Tj ET
+BT /F2 9 Tf 1 0 0 1 502.2416 587 Tm (Amount \(INR\)) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 571 Tm (1) Tj ET
+BT /F1 9 Tf 1 0 0 1 85 571 Tm (FG111_A) Tj ET
+BT /F1 9 Tf 1 0 0 1 190 571 Tm (Finished good FG111_A) Tj ET
+BT /F1 9 Tf 1 0 0 1 384.992 571 Tm (40) Tj ET
+BT /F1 9 Tf 1 0 0 1 405 571 Tm (LM) Tj ET
+BT /F1 9 Tf 1 0 0 1 462.478 571 Tm (500.00) Tj ET
+BT /F1 9 Tf 1 0 0 1 519.968 571 Tm (20,000.00) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 555 Tm (2) Tj ET
+BT /F1 9 Tf 1 0 0 1 85 555 Tm (FG228) Tj ET
+BT /F1 9 Tf 1 0 0 1 190 555 Tm (Finished good FG228) Tj ET
+BT /F1 9 Tf 1 0 0 1 384.992 555 Tm (25) Tj ET
+BT /F1 9 Tf 1 0 0 1 405 555 Tm (ST) Tj ET
+BT /F1 9 Tf 1 0 0 1 462.478 555 Tm (200.00) Tj ET
+BT /F1 9 Tf 1 0 0 1 524.972 555 Tm (5,000.00) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 539 Tm (3) Tj ET
+BT /F1 9 Tf 1 0 0 1 85 539 Tm (SF-FL-CWEIGHT) Tj ET
+BT /F1 9 Tf 1 0 0 1 190 539 Tm (Semi-finished counterweight) Tj ET
+BT /F1 9 Tf 1 0 0 1 384.992 539 Tm (10) Tj ET
+BT /F1 9 Tf 1 0 0 1 405 539 Tm (ST) Tj ET
+BT /F1 9 Tf 1 0 0 1 462.478 539 Tm (110.00) Tj ET
+BT /F1 9 Tf 1 0 0 1 524.972 539 Tm (1,100.00) Tj ET
+BT /F2 9 Tf 1 0 0 1 380.76744999999994 517 Tm (Total \(INR, excluding tax\):) Tj ET
+BT /F2 9 Tf 1 0 0 1 517.9664 517 Tm (26,100.00) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 487 Tm (Prices are in Indian Rupees and exclude GST.) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 474 Tm (Please deliver to Plant 1710 by 20/12/2026 and quote PO 6100000203 on all documents.) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 461 Tm (This is a test purchase order for SAP integration testing.) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 424 Tm (Authorised signatory: R. Kulkarni, Purchase Manager) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000003053 00000 n 
+0000003150 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+3252
+%%EOF
