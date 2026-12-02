@@ -25,6 +25,8 @@ services:
         sync: false          # Supabase SESSION POOLER string — see DEPLOY.md step 3
       - key: GEMINI_API_KEY
         sync: false          # leave blank if EXTRACTION_PROVIDER=mock
+      - key: GEMINI_API_KEYS
+        sync: false          # several keys, comma-separated; an expired or out-of-quota key is skipped
 
       # ---- generated once by Render, then stable ----
       - key: JWT_SECRET
@@ -90,6 +92,14 @@ services:
       # demos) and NOTIFY_TEAMS_WEBHOOK_URL. See DEPLOY.md "Notifications".
       - key: PUBLIC_BASE_URL
         value: https://po-cockpit.onrender.com
+
+      # ---- Outlook email intake ----
+      # PO PDFs emailed to this mailbox become records. Off until the Entra app registration exists:
+      # then add MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET and MAIL_ALLOWED_SENDERS in the dashboard
+      # (secrets do not belong in this file) and set MAIL_INTAKE_ENABLED=true; then an admin clicks
+      # "Connect Outlook" on the worklist (MAIL_AUTH_MODE=delegated, the default). See DEPLOY.md "Outlook email intake".
+      - key: MAIL_MAILBOX
+        value: hello@innovunglobal.com
 
       # Apply pending migrations on boot (start.sh refuses to start if this fails).
       # A boot with nothing pending is a fast no-op; this keeps the Supabase schema

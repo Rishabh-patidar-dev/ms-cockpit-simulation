@@ -153,8 +153,8 @@ describe('the SAP team\'s own layout (CSV_LAYOUT=sap_flat)', () => {
     expect(files[0]!.content).toBe(
       [
         NAMES,
-        'PO-1,1710,NB,01.09.2026,COCKPIT,1,MAT-1,,BB01,01.09.2026,01.10.2026,EUR,1,25,25,First,EA,OPEN',
-        'PO-1,1710,NB,01.09.2026,COCKPIT,2,MAT-2,,BB01,01.09.2026,01.10.2026,EUR,1,25,25,Second,EA,OPEN',
+        'PO-1,1710,TA,01.09.2026,COCKPIT,1,MAT-1,,BB01,01.09.2026,01.10.2026,EUR,1,25,25,First,EA,OPEN',
+        'PO-1,1710,TA,01.09.2026,COCKPIT,2,MAT-2,,BB01,01.09.2026,01.10.2026,EUR,1,25,25,Second,EA,OPEN',
         '',
       ].join('\n'),
     );
@@ -192,7 +192,7 @@ describe('the SAP team\'s own layout (CSV_LAYOUT=sap_flat)', () => {
   it('fills the columns a customer PO does not carry from settings', async () => {
     Object.assign(process.env, { SAP_FLAT_COMPANY_CODE: '1000', SAP_FLAT_STORAGE_LOCATION: 'WH01' });
     const row = (await build()).files[0]!.content.split('\n')[1]!;
-    expect(row.startsWith('PO-1,1000,NB,')).toBe(true);
+    expect(row.startsWith('PO-1,1000,TA,')).toBe(true);
     expect(row).toContain(',WH01,');
   });
 
@@ -302,12 +302,29 @@ describe('line endings (CSV_LINE_ENDING)', () => {
       ],
     });
     const { files } = await build(
-      { CSV_LAYOUT: 'sap_flat', CSV_DATE_FORMAT: 'dd.mm.yyyy', SAP_FLAT_CREATED_BY: 'SAP', CSV_LINE_ENDING: 'crlf' },
+      { CSV_LAYOUT: 'sap_flat', CSV_DATE_FORMAT: 'dd.mm.yyyy', SAP_FLAT_CREATED_BY: 'SAP', SAP_FLAT_DOC_TYPE: 'NB', CSV_LINE_ENDING: 'crlf' },
       po,
     );
     expect(files[0]!.content).toBe(
       'PO_NUMBER,COMPANY_CODE,DOC_TYPE,CREATED_DATE,CREATED_BY,PO_ITEM,MATERIAL,PLANT,STORAGE_LOCATION,DOC_DATE,DELIVERY_DATE,CURRENCY,QUANTITY,NET_PRICE,NET_VALUE,SHORT_TEXT,ORDER_UNIT,STATUS\r\n' +
         '6100000019,1710,NB,25.09.2026,SAP,1,FG111_A,1710,BB01,25.09.2026,30.09.2026,INR,100,50000,50000,,LM,OPEN\r\n',
     );
+  });
+});
+
+describe('an ambiguous "2,600" in the SAP file', () => {
+  it("is written as the line's own arithmetic proves it: 2,600 × 0.18 = 468.00 is 2600, not 2.6", () => {
+    const h = header({
+      poTotalValue: '468.00',
+      lineItems: [{ ...header().lineItems[1]!, quantity: '2,600', unitPrice: '0.18', lineNetValue: '468.00' }],
+    });
+    const rows = buildOutboundPayload('PO-ABC', 1, h).files[0]!.content.split(/\r?\n/);
+    expect(rows.find((r) => r.startsWith('L,'))).toContain(',2600,EA,0.18,468.00,');
+  });
+
+  it('keeps the plain reading when the line cannot settle it', () => {
+    const h = header({ poTotalValue: null, lineItems: [{ ...header().lineItems[1]!, quantity: '2,600', unitPrice: '0.18', lineNetValue: null }] });
+    const rows = buildOutboundPayload('PO-ABC', 1, h).files[0]!.content.split(/\r?\n/);
+    expect(rows.find((r) => r.startsWith('L,'))).toContain(',2.600,EA,0.18,,');
   });
 });

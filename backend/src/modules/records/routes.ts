@@ -11,7 +11,12 @@ import * as bulkApprove from '../../services/bulkApprove.js';
 import * as records from '../../services/records.js';
 import { buildSalesOrderPdf, salesOrderFromRecord, salesOrderOptions, salesOrderValue } from '../../services/salesOrderDocument.js';
 import { lineParamsSchema, listQuerySchema } from './query.js';
+import { sapLinkFor, WAITING_FOR_SAP } from '../sapApi/shareLink.js';
 import { loadDocumentContent } from '../../services/storage.js';
+import { emailNote, isOutlookMessage, noPoReason, openEmail } from '../../services/outlookUpload.js';
+import { expandPoFile, splitNote, type PoFile } from '../../services/poSplit.js';
+import { isSpreadsheet, kindOfMimeType } from '../../services/documentKind.js';
+import { readSpreadsheet, SpreadsheetError } from '../../services/spreadsheet.js';
 
 export const recordsRouter = Router();
 recordsRouter.use(requireAuth);
@@ -33,6 +38,16 @@ const actorOf = (req: Parameters<Parameters<Router['get']>[1]>[0]) => ({
  * so a route that answered with the bare service payload took the whole page
  * down with it. Built here once rather than spread across a dozen handlers.
  */
+/** Where the SAP links point, and the key their download codes are made with (never sent). */
+const sapLinkConfig = () => ({
+  sapApiPublicUrl: env.SAP_API_PUBLIC_URL,
+  renderExternalUrl: env.RENDER_EXTERNAL_URL,
+  publicBaseUrl: env.PUBLIC_BASE_URL,
+  apiKey: env.SAP_API_KEY,
+  apiUser: env.SAP_API_USER,
+  simulatorRunning: env.RUN_SAP_SIMULATOR,
+});
+
 async function detailResponse(id: string) {
   const detail = await records.getRecordDetail(id);
   const contentHash = detail.record.sourceDocument?.contentHash;
@@ -51,6 +66,8 @@ async function detailResponse(id: string) {
     documentDuplicates: contentHash ? await records.findDuplicates(contentHash, id) : [],
     allowedTransitions: TRANSITIONS[detail.record.status],
     statusLabel: STATUS_LABELS[detail.record.status],
+    // The link to share with SAP for this order; never the key.
+    sapLink: sapLinkFor(detail.record.status, detail.record.correlationId, detail.record.soNumber, sapLinkConfig(), detail.record.failureCode),
   };
 }
 
@@ -89,6 +106,52 @@ recordsRouter.get('/counts', async (_req, res, next) => {
   }
 });
 
+/**
+ * Every order SAP can fetch right now, each with the link to share (tap to download, this order
+ * only, no login): the list to hand a colleague testing SAP's side. Oldest first, as SAP's job
+ * takes them. The key itself is never in the answer.
+ */
+recordsRouter.get('/sap-links', async (_req, res, next) => {
+  try {
+    const cfg = sapLinkConfig();
+    const waiting = await prisma.pORecord.findMany({
+      where: { OR: WAITING_FOR_SAP, deletedAt: null },
+      orderBy: { sentToSapAt: 'asc' },
+      take: 500,
+      select: {
+        id: true,
+        correlationId: true,
+        status: true,
+        failureCode: true,
+        soNumber: true,
+        sentToSapAt: true,
+        header: { select: { poNumber: true, customerName: true, _count: { select: { lineItems: true } } } },
+      },
+    });
+    res.json({
+      apiEnabled: Boolean(cfg.apiKey),
+      simulatorRunning: cfg.simulatorRunning,
+      links: waiting.map((r) => {
+        const link = sapLinkFor(r.status, r.correlationId, r.soNumber, cfg, r.failureCode);
+        return {
+          recordId: r.id,
+          correlationId: r.correlationId,
+          poNumber: r.header?.poNumber ?? null,
+          customerName: r.header?.customerName ?? null,
+          lines: r.header?._count.lineItems ?? 0,
+          sentToSapAt: r.sentToSapAt,
+          // Past the SAP_SLA_TIMEOUT_MS wait with no answer; still fetchable until SAP answers.
+          overdue: r.status === 'FAILED',
+          downloadUrl: link.downloadUrl,
+          orderCsvUrl: link.orderCsvUrl,
+        };
+      }),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ---- bulk approval --------------------------------------------------------
 // Declared before the /:id routes so "readiness" is never read as a record id.
 
@@ -116,11 +179,37 @@ recordsRouter.post('/bulk-approve', async (req, res, next) => {
 recordsRouter.post('/', upload.single('file'), async (req, res, next) => {
   try {
     if (!req.file) throw badRequest('No file was uploaded.', 'NO_FILE');
-    const result = await records.createRecord(actorOf(req), req.file, {
+    const meta = {
       vendorHint: typeof req.body?.vendorHint === 'string' ? req.body.vendorHint : undefined,
       notes: typeof req.body?.notes === 'string' ? req.body.notes : undefined,
-    });
-    res.status(201).json(result);
+    };
+    // An Outlook email saved as .msg: each PO attached to it becomes a record of its own. A
+    // spreadsheet holding several POs (one PO-number column, several numbers) becomes one record
+    // per PO. The first record is answered as a single upload would be; the rest come in `more`,
+    // each with the file it was made from.
+    let files: PoFile[];
+    let emailNotes: string | undefined;
+    if (isOutlookMessage(req.file.buffer)) {
+      const opened = openEmail(req.file.buffer);
+      if (opened.pos.length === 0) throw badRequest(noPoReason(req.file.originalname, opened), 'NO_PO_IN_EMAIL');
+      emailNotes = emailNote(opened.mail, req.file.originalname);
+      files = opened.pos.map((po) => ({ buffer: po.content, originalname: po.name, mimetype: po.mimetype }));
+    } else {
+      files = [req.file];
+    }
+    files = (await Promise.all(files.map(expandPoFile))).flat();
+    if (files.length === 1 && !emailNotes && !files[0]!.splitFrom) {
+      res.status(201).json(await records.createRecord(actorOf(req), req.file, meta));
+      return;
+    }
+    const made = [];
+    for (const f of files) {
+      const notes = [emailNotes, f.splitFrom && splitNote(f.splitFrom), meta.notes?.trim()].filter(Boolean).join('. ');
+      const r = await records.createRecord(actorOf(req), f, { ...meta, notes });
+      made.push({ ...r, source: f.originalname });
+    }
+    const [first, ...more] = made;
+    res.status(201).json({ ...first, more });
   } catch (err) {
     next(err);
   }
@@ -136,26 +225,54 @@ recordsRouter.get('/:id', async (req, res, next) => {
   }
 });
 
-/** FR-1.9 / NFR-3.5 — the PDF is served through an authorised endpoint, never a public path. */
+/** The record's source document as stored, or a clear 404. */
+async function sourceDocumentOf(recordId: string) {
+  const record = await prisma.pORecord.findFirst({
+    where: { id: recordId, deletedAt: null },
+    include: { sourceDocument: true },
+  });
+  if (!record?.sourceDocument) throw notFound('No document on this record.');
+  const buffer = await loadDocumentContent(record.id, record.sourceDocument.storagePath);
+  if (!buffer) {
+    throw notFound(
+      'The document for this record is no longer available. It was uploaded before documents were stored durably, and the host has since cleared its disk.',
+    );
+  }
+  return { doc: record.sourceDocument, buffer };
+}
+
+/** FR-1.9 / NFR-3.5 — the document is served through an authorised endpoint, never a public path. */
 recordsRouter.get('/:id/document', async (req, res, next) => {
   try {
-    const record = await prisma.pORecord.findFirst({
-      where: { id: req.params.id!, deletedAt: null },
-      include: { sourceDocument: true },
-    });
-    if (!record?.sourceDocument) throw notFound('No document on this record.');
-    const buffer = await loadDocumentContent(record.id, record.sourceDocument.storagePath);
-    if (!buffer) {
-      throw notFound(
-        'The PDF for this record is no longer available. It was uploaded before documents were stored durably, and the host has since cleared its disk.',
-      );
-    }
-    res.setHeader('Content-Type', 'application/pdf');
+    const { doc, buffer } = await sourceDocumentOf(req.params.id!);
+    // A spreadsheet is offered as a download; only a PDF is shown inline.
+    const inline = kindOfMimeType(doc.mimeType) === 'pdf';
+    res.setHeader('Content-Type', doc.mimeType || 'application/pdf');
     res.setHeader(
       'Content-Disposition',
-      `inline; filename="${record.sourceDocument.originalFilename.replace(/"/g, '')}"`,
+      `${inline ? 'inline' : 'attachment'}; filename="${doc.originalFilename.replace(/"/g, '')}"`,
     );
     res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * A spreadsheet PO as cells, for the review screen to show in place of a PDF. The same
+ * reading the extractor was given, so the cell a value cites (P7) is the cell shown.
+ */
+recordsRouter.get('/:id/document/sheets', async (req, res, next) => {
+  try {
+    const { doc, buffer } = await sourceDocumentOf(req.params.id!);
+    const kind = kindOfMimeType(doc.mimeType);
+    if (!isSpreadsheet(kind)) throw badRequest('This record\'s document is a PDF, not a spreadsheet.', 'NOT_A_SPREADSHEET');
+    try {
+      res.json(await readSpreadsheet(buffer, kind, doc.originalFilename));
+    } catch (err) {
+      if (err instanceof SpreadsheetError) throw badRequest(err.message, 'UNREADABLE_SPREADSHEET');
+      throw err;
+    }
   } catch (err) {
     next(err);
   }

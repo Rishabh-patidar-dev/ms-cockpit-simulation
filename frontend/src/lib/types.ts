@@ -65,8 +65,13 @@ export interface PORecord {
   createdAt: string;
   uploadedBy: { id: string; name: string; email: string };
   vendorProfile: { id: string; name: string; version: number } | null;
+  /** How the record arrived: someone's upload, or an email to the intake mailbox. */
+  source?: RecordSource;
+  intakeEmail?: { fromAddress: string; fromName: string | null; subject: string | null; receivedAt: string } | null;
   sourceDocument: {
     originalFilename: string;
+    /** application/pdf, or a spreadsheet type (see lib/fileKinds). */
+    mimeType?: string;
     byteSize: number;
     contentHash: string;
     pageCount: number | null;
@@ -203,6 +208,20 @@ export interface RecordDetail {
   salesOrder?: { value: string; currency: string; priceNote: string } | null;
   allowedTransitions: POStatus[];
   statusLabel: string;
+  /** The link to share with SAP for this order (the key is never included). */
+  sapLink?: SapLink;
+}
+
+export interface SapLink {
+  ready: boolean;
+  reason: string | null;
+  orderCsvUrl: string;
+  /** Opens the CSV by tapping: no login, this order only. */
+  downloadUrl: string | null;
+  ordersUrl: string;
+  user: string;
+  apiEnabled: boolean;
+  simulatorRunning: boolean;
 }
 
 export type NotificationKind =
@@ -211,7 +230,26 @@ export type NotificationKind =
   | 'RECORD_FAILED'
   | 'EXTRACTION_FAILED'
   | 'SO_CREATED'
-  | 'INTEGRATION_ALERT';
+  | 'INTEGRATION_ALERT'
+  | 'EMAIL_PO_RECEIVED';
+
+export type RecordSource = 'UPLOAD' | 'EMAIL';
+
+/** What the Outlook email intake last did. */
+export interface MailIntakeStatus {
+  enabled: boolean;
+  /** delegated: read as the person who clicked "Connect Outlook"; app: the app's own permission. */
+  authMode: 'delegated' | 'app';
+  connection: { account: string; connectedAt: string } | null;
+  mailbox: string;
+  folder: string;
+  allowedSenders: string[];
+  pollSeconds: number;
+  lastRunAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  lastResults: { internetMessageId: string; from: string; subject: string; outcome: string; records: string[]; detail: string | null }[];
+}
 
 export interface NotificationItem {
   id: string;
@@ -313,6 +351,8 @@ export interface WorklistRow {
   statusChangedAt: string;
   createdAt: string;
   uploadedBy: { id: string; name: string };
+  source?: RecordSource;
+  intakeEmail?: { fromAddress: string } | null;
   sourceDocument: { originalFilename: string; pageCount: number | null } | null;
   /** What the Sales Order is worth, once SAP has created it. */
   salesOrder?: { value: string; currency: string } | null;
@@ -324,4 +364,38 @@ export interface WorklistRow {
     currency: string | null;
     _count: { lineItems: number };
   } | null;
+}
+
+/** A spreadsheet PO as the server read it (GET /records/:id/document/sheets). */
+export interface WorkbookData {
+  sheets: {
+    name: string;
+    hidden: boolean;
+    /** rows[r][c] is the cell at row r+1, column c+1. */
+    rows: string[][];
+    hiddenRows: number[];
+    hiddenColumns: number[];
+    merges: string[];
+    truncated: boolean;
+  }[];
+}
+
+/** One order waiting for SAP and the link to share for it. */
+export interface WaitingOrderLink {
+  recordId: string;
+  correlationId: string;
+  poNumber: string | null;
+  customerName: string | null;
+  lines: number;
+  sentToSapAt: string | null;
+  /** Past the SAP answer wait; the link still works until SAP answers. */
+  overdue: boolean;
+  downloadUrl: string | null;
+  orderCsvUrl: string;
+}
+
+export interface SapLinksResponse {
+  apiEnabled: boolean;
+  simulatorRunning: boolean;
+  links: WaitingOrderLink[];
 }

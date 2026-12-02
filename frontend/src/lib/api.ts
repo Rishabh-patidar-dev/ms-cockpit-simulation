@@ -1,10 +1,12 @@
 import type { UploadResult } from './batchUpload';
 import type {
+  SapLinksResponse,
   AuthUser,
   BulkOutcome,
   ChannelStatus,
   DashboardData,
   Inbox,
+  MailIntakeStatus,
   NotificationKind,
   NotificationPreference,
   Readiness,
@@ -12,6 +14,7 @@ import type {
   SapLogCall,
   SapLogState,
   WorklistRow,
+  WorkbookData,
 } from './types';
 
 const TOKEN_KEY = 'cockpit.token';
@@ -101,8 +104,16 @@ export const api = {
 
   counts: () => request<Record<string, number>>('/records/counts'),
 
+  /** Every order SAP can fetch now, each with its tap-to-download link (no login, that order only). */
+  sapLinks: () => request<SapLinksResponse>('/records/sap-links'),
+
   dashboard: (days: number) => request<DashboardData>(`/dashboard?days=${days}`),
 
+  mailIntakeStatus: () => request<MailIntakeStatus>('/mail-intake/status'),
+  runMailIntake: () => request<MailIntakeStatus>('/mail-intake/run', { method: 'POST' }),
+  connectOutlook: () =>
+    request<{ url: string }>('/mail-intake/oauth/start', { method: 'POST', body: JSON.stringify({ origin: window.location.origin }) }),
+  disconnectOutlook: () => request<MailIntakeStatus>('/mail-intake/connection', { method: 'DELETE' }),
   notifications: (limit = 30) => request<Inbox>(`/notifications?limit=${limit}`),
   markNotificationsRead: () => request<Inbox>('/notifications/read', { method: 'POST' }),
   notificationPrefs: () => request<{ preferences: NotificationPreference[] }>('/notifications/preferences'),
@@ -210,7 +221,10 @@ export const api = {
   callSapLog: (id: string) =>
     request<{ call: SapLogCall }>(`/records/${id}/sap-log`, { method: 'POST' }),
 
-  /** The PDF is behind auth, so it is fetched as a blob rather than linked directly. */
+  /** A spreadsheet PO as cells, for the review screen. */
+  documentSheets: (id: string) => request<WorkbookData>(`/records/${id}/document/sheets`),
+
+  /** The document is behind auth, so it is fetched as a blob rather than linked directly. */
   documentUrl: (id: string) => pdfObjectUrl(`/api/records/${id}/document`),
 
   /** The Sales Order document, once SAP has created the order. */
@@ -221,7 +235,7 @@ async function pdfObjectUrl(path: string): Promise<string> {
   const res = await fetch(path, { headers: { Authorization: `Bearer ${getToken() ?? ''}` } });
   if (res.status === 401 && getToken()) expireSession();
   if (!res.ok) {
-    let message = 'Could not load the PDF.';
+    let message = 'Could not load the document.';
     try {
       const body = (await res.json()) as { error?: { message?: string } };
       if (body?.error?.message) message = body.error.message;

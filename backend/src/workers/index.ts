@@ -6,6 +6,8 @@ import { writeAudit } from '../services/audit.js';
 import { deliverPending } from '../services/notifications/deliver.js';
 import { notifyIntegration } from '../services/notifications/notify.js';
 import { runExtractionForRecord } from '../services/extraction/index.js';
+import { maxOverloadWaitMs } from '../services/extraction/gemini.js';
+import { runMailIntake } from '../services/mailIntake/intake.js';
 import { scanResultFolder, sweepSlaTimeouts } from '../services/sap/resultWatcher.js';
 import { checkOutboundWritable, submitToSap } from '../services/sap/outbound.js';
 
@@ -76,7 +78,8 @@ async function extractionTick() {
   // record has sat there longer than a full extraction with all its retries could
   // take, requeue it, so a restart resumes the work instead of stranding it.
   const stuckSince = new Date(
-    Date.now() - env.EXTRACTION_TIMEOUT_MS * env.EXTRACTION_MAX_ATTEMPTS - 60_000,
+    // A long PDF is several requests (extraction/pages.ts), so a few times one request's worst case.
+    Date.now() - (env.EXTRACTION_TIMEOUT_MS + maxOverloadWaitMs()) * env.EXTRACTION_MAX_ATTEMPTS * 3 - 60_000,
   );
   const stuck = await prisma.pORecord.findMany({
     where: { status: 'PROCESSING', deletedAt: null, statusChangedAt: { lt: stuckSince } },
@@ -107,7 +110,44 @@ async function extractionTick() {
     orderBy: { statusChangedAt: 'asc' },
     select: { id: true },
   });
-  if (next) await runExtractionForRecord(next.id);
+  if (!next) return;
+  inFlight = next.id;
+  try {
+    await runExtractionForRecord(next.id);
+  } finally {
+    inFlight = null;
+  }
+}
+
+/** The record this process is reading right now, so a shutdown can hand it back. */
+let inFlight: string | null = null;
+
+/**
+ * On shutdown (a deploy, a restart): the record being read goes back in the queue at once, for
+ * the next process to read, instead of sitting in PROCESSING until the stuck-record rule
+ * notices it, which takes most of an hour.
+ */
+export async function releaseInFlight(): Promise<void> {
+  const id = inFlight;
+  if (!id) return;
+  const { count } = await prisma.pORecord.updateMany({
+    where: { id, status: 'PROCESSING' },
+    data: { status: 'PUBLISHED', statusChangedAt: new Date() },
+  });
+  if (count === 0) return;
+  await writeAudit({
+    recordId: id,
+    eventType: 'EXTRACTION_REQUEUED',
+    message: 'The server restarted while reading this; requeued for extraction.',
+    actorName: 'extraction-worker',
+  });
+  await writeAudit({
+    recordId: id,
+    eventType: 'STATUS_CHANGED',
+    message: 'PROCESSING → PUBLISHED (restart)',
+    actorName: 'extraction-worker',
+  });
+  log.warn({ recordId: id }, 'handed back a record being read, for the next process');
 }
 
 /**
@@ -138,11 +178,18 @@ export function startWorkers() {
   loop('sla-sweep', 60_000, async () => {
     await sweepSlaTimeouts();
   });
+  // Outlook email intake: PO PDFs emailed to the intake mailbox become records.
+  if (env.MAIL_INTAKE_ENABLED) {
+    loop('mail-intake', env.MAIL_POLL_MS, async () => {
+      await runMailIntake();
+    });
+  }
   log.info(
     {
       extractionPollMs: env.EXTRACTION_POLL_MS,
       resultPollMs: env.SAP_RESULT_POLL_MS,
       provider: env.EXTRACTION_PROVIDER,
+      mailIntake: env.MAIL_INTAKE_ENABLED ? `${env.MAIL_MAILBOX} / ${env.MAIL_SOURCE_FOLDER}` : 'off',
     },
     'workers started',
   );

@@ -59,6 +59,7 @@ export function LineItemsTable({
         {editable && <button className="sm" onClick={onAdd}>Add line</button>}
       </div>
 
+      <p className="cap swipe-hint">Swipe the table sideways to see every column.</p>
       <div className="lines">
         <table className="lines">
           <thead>

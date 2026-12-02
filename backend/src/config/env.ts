@@ -36,8 +36,32 @@ const schema = z.object({
   // FR-4 extraction
   EXTRACTION_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),
   GEMINI_API_KEY: z.string().optional().default(''),
+  /**
+   * Several keys, separated by commas, spaces or new lines. When one is expired, invalid or out of
+   * quota (the free tier gives 20 requests a day per model) the next is used at once. GEMINI_API_KEY,
+   * if also set, is tried after these.
+   */
+  GEMINI_API_KEYS: z.string().optional().default(''),
   GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
-  EXTRACTION_TIMEOUT_MS: int(120_000),
+  /**
+   * One call to the model. Kept under five minutes: Node's fetch gives up waiting for a
+   * reply at 300 s, which would surface as a bare "fetch failed".
+   */
+  EXTRACTION_TIMEOUT_MS: int(240_000),
+  /**
+   * Tried when the main model answers "high demand" (503) or "quota" (429). Those
+   * answers are not billed, so waiting them out costs time, not money. Empty: no fallback.
+   */
+  GEMINI_FALLBACK_MODEL: z.string().default('gemini-3.5-flash'),
+  /** How many times an overloaded or rate-limited call is waited out before the attempt fails. */
+  EXTRACTION_OVERLOAD_RETRIES: int(4),
+  /**
+   * A PDF longer than this is read a few pages per request (services/extraction/pages.ts): asked
+   * for hundreds of lines at once, the model stops early. 0 reads every PDF in one request.
+   */
+  EXTRACTION_PAGES_PER_CALL: int(6),
+  /** The same for a spreadsheet: one longer than this many rows is read this many rows per request. 0 for one request. */
+  EXTRACTION_ROWS_PER_CALL: int(25),
   EXTRACTION_MAX_ATTEMPTS: int(3),
   EXTRACTION_POLL_MS: int(2000),
   CONFIDENCE_THRESHOLD: num(0.85),
@@ -62,14 +86,16 @@ const schema = z.object({
   // FR-9 / FR-10 integration — IC-10: paths are configuration, never hard-coded
   INTEGRATION_ROOT: z.string().default('./integration'),
   COMPLETENESS_CONVENTION: z.enum(['rename', 'done_marker']).default('done_marker'),
-  CSV_LAYOUT: z.enum(['single_file', 'header_lines_pair', 'sap_flat']).default('single_file'),
+  // sap_flat by default: the 18-column file the SAP team's program reads (their ZEE_API_LOG_TEST table).
+  CSV_LAYOUT: z.enum(['single_file', 'header_lines_pair', 'sap_flat']).default('sap_flat'),
   /**
    * sap_flat is the SAP team's own file: one row per item, 18 named columns, always with a header
    * row. These fill the columns a customer's PO does not carry. The defaults are the values in
    * their sample file, to be confirmed by them.
    */
   SAP_FLAT_COMPANY_CODE: z.string().default('1710'),
-  SAP_FLAT_DOC_TYPE: z.string().default('NB'),
+  /** TA: SAP's standard sales order type, as in the SAP team's sample. */
+  SAP_FLAT_DOC_TYPE: z.string().default('TA'),
   SAP_FLAT_STORAGE_LOCATION: z.string().default('BB01'),
   SAP_FLAT_CREATED_BY: z.string().default('COCKPIT'),
   SAP_FLAT_STATUS: z.string().default('OPEN'),
@@ -83,10 +109,13 @@ const schema = z.object({
    * iso 2026-09-17 · yyyymmdd 20260917 (SAP DATS) · dd.mm.yyyy 17.09.2026.
    * Both are provisional until OQ-03 is closed, like the rest of the layout.
    */
-  CSV_DATE_FORMAT: z.enum(['iso', 'yyyymmdd', 'dd.mm.yyyy']).default('iso'),
+  /** dd.mm.yyyy by default: the SAP team's date fields are CHAR10 and their sample writes 25.09.2026. */
+  CSV_DATE_FORMAT: z.enum(['iso', 'yyyymmdd', 'dd.mm.yyyy']).default('dd.mm.yyyy'),
   CSV_DECIMAL_SEPARATOR: z.enum(['.', ',']).default('.'),
   /** How each line of an outbound CSV ends: LF, or CR+LF as a file saved on a Windows PC has it. */
-  CSV_LINE_ENDING: z.enum(['lf', 'crlf']).default('lf'),
+  // crlf by default: the SAP team's files end lines with CR+LF, and their program splits on it
+  // (with LF alone it read the whole file as one line).
+  CSV_LINE_ENDING: z.enum(['lf', 'crlf']).default('crlf'),
   SAP_RESULT_POLL_MS: int(3000),
   SAP_SLA_TIMEOUT_MS: int(60 * 60 * 1000),
 
@@ -156,6 +185,14 @@ const schema = z.object({
 
   /** Where the app is reached, for the "Open" links in emails and Teams messages. */
   PUBLIC_BASE_URL: z.string().default('http://localhost:5190'),
+  /**
+   * The address SAP calls, shown in the "SAP link" box on a PO. Defaults to RENDER_EXTERNAL_URL
+   * (Render sets it to the service's own https://….onrender.com), then PUBLIC_BASE_URL.
+   */
+  SAP_API_PUBLIC_URL: z.string().optional().default(''),
+  RENDER_EXTERNAL_URL: z.string().optional().default(''),
+  /** Read by docker/start.sh to start the simulator; here only so the SAP link box can warn about it. */
+  RUN_SAP_SIMULATOR: bool(false),
   /** Email. Leave SMTP_HOST empty and no email is ever sent. */
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: int(587),
@@ -203,6 +240,41 @@ const schema = z.object({
    * either blocks SAP or can be talked round, so it is set deliberately, never guessed.
    */
   TRUST_PROXY: int(0),
+
+  // ---- Outlook email intake: PO PDFs emailed to one mailbox become records (Microsoft Graph).
+
+  /** Off until the Azure app registration exists and the values below are filled in. */
+  MAIL_INTAKE_ENABLED: bool(false),
+  /** Directory (tenant) ID, Application (client) ID and a client secret of the Entra app registration. */
+  MS_TENANT_ID: z.string().optional().default(''),
+  MS_CLIENT_ID: z.string().optional().default(''),
+  MS_CLIENT_SECRET: z.string().optional().default(''),
+  /** The mailbox read, e.g. hello@innovunglobal.com. */
+  MAIL_MAILBOX: z.string().optional().default(''),
+  /**
+   * The folder an Outlook rule moves PO mail into. Only this folder is read, so the rest of a shared
+   * mailbox is never touched. Folders are found by display name, at the top level or under the Inbox.
+   */
+  MAIL_SOURCE_FOLDER: z.string().default('BCC-POC'),
+  /** Where a mail goes once its PDFs are records. */
+  MAIL_DONE_FOLDER: z.string().default('Imported'),
+  /** Where a mail goes when nothing was imported from it: unknown sender, no PDF, an error. */
+  MAIL_ATTENTION_FOLDER: z.string().default('Needs attention'),
+  /** Comma-separated addresses or @domains allowed to send POs. Empty allows any sender. */
+  MAIL_ALLOWED_SENDERS: z.string().optional().default(''),
+  MAIL_POLL_MS: int(60_000),
+  /**
+   * How the app gets into the mailbox.
+   * delegated: someone signs in once with "Connect Outlook" (Graph delegated Mail.ReadWrite). Works
+   *   where nobody can approve an application permission, e.g. a GoDaddy-run Microsoft 365.
+   * app: client credentials with the application permission Mail.ReadWrite (needs a Global Administrator).
+   */
+  MAIL_AUTH_MODE: z.enum(['delegated', 'app']).default('delegated'),
+  /**
+   * The sign-in return address registered in Entra (Authentication > Web). Empty: the address the
+   * browser came from + /api/mail-intake/oauth/callback.
+   */
+  MAIL_OAUTH_REDIRECT_URI: z.string().optional().default(''),
 });
 
 const parsed = schema.safeParse(process.env);

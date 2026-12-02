@@ -6,9 +6,11 @@ import { useAuth } from '../lib/auth';
 import { Field } from '../components/Field';
 import { LineItemsTable } from '../components/LineItemsTable';
 import { PdfPane } from '../components/PdfPane';
+import { SourcePane } from '../components/SheetPane';
 import { StatusBadge } from '../components/StatusBadge';
 import { LifecycleRail } from '../components/LifecycleRail';
 import { SapLogPanel } from '../components/SapLogPanel';
+import { SapLinkPanel } from '../components/SapLinkPanel';
 import { statusLabel } from '../lib/status';
 import { worklistHref } from '../lib/worklistState';
 import type { FieldProvenance, RecordDetail } from '../lib/types';
@@ -322,13 +324,13 @@ export function RecordPage() {
                 </button>
               </div>
               {docTab === 'source' && r.sourceDocument ? (
-                <PdfPane recordId={r.id} filename={r.sourceDocument.originalFilename} />
+                <SourcePane recordId={r.id} doc={r.sourceDocument} />
               ) : (
                 <PdfPane recordId={r.id} filename={`SO-${r.soNumber}.pdf`} kind="salesOrder" />
               )}
             </div>
           ) : r.sourceDocument ? (
-            <PdfPane recordId={r.id} filename={r.sourceDocument.originalFilename} />
+            <SourcePane recordId={r.id} doc={r.sourceDocument} />
           ) : (
             <div />
           )}
@@ -428,6 +430,8 @@ export function RecordPage() {
             />
 
             {r.status === 'SO_CREATED' && <SapLogPanel recordId={r.id} />}
+
+            {user?.role !== 'UPLOADER' && <SapLinkPanel d={d} />}
 
             <History d={d} />
           </div>
@@ -534,7 +538,7 @@ function Actions({
       : blocked
         ? `${d.validation.blockingCount} blocking issue(s) must be fixed first.`
         : toAccept > 0
-          ? `${toAccept} warning(s) must be accepted first — check each against the PDF.`
+          ? `${toAccept} warning(s) must be accepted first — check each against the document.`
           : undefined;
 
   return (
@@ -678,7 +682,7 @@ function Notices({ d }: { d: RecordDetail }) {
       {docDups.length > 0 && (
         <div className={`notice ${docDupAtSap ? 't-crit' : 't-warn'}`}>
           <b>
-            This exact PDF is already in the system
+            This exact file is already in the system
             {docDupAtSap ? ' — and has reached SAP' : ''}
           </b>
           <span>
@@ -710,7 +714,7 @@ function Notices({ d }: { d: RecordDetail }) {
               <b>Sales Order value:</b> <span className="tnum">{d.salesOrder.currency} {d.salesOrder.value}</span>
             </span>
           )}
-          <span>The source PDF, the approved data and the full audit trail are retained.</span>
+          <span>The source document, the approved data and the full audit trail are retained.</span>
         </div>
       )}
       {r.status === 'FAILED' && d.failure && (
@@ -737,7 +741,7 @@ function Notices({ d }: { d: RecordDetail }) {
               : 'This record was cancelled.'}
           </span>
           {cancelled?.message && <span>{cancelled.message}</span>}
-          <span>The PDF and the audit trail are retained.</span>
+          <span>The document and the audit trail are retained.</span>
         </div>
       )}
       {r.status === 'SENT_TO_SAP' && (
@@ -800,13 +804,13 @@ function NoReadingView({ d }: { d: RecordDetail }) {
   const reading = r.status === 'PUBLISHED' || r.status === 'PROCESSING';
   return (
     <div className="split" style={{ ['--split' as string]: '42%' }}>
-      {r.sourceDocument ? <PdfPane recordId={r.id} filename={r.sourceDocument.originalFilename} /> : <div />}
+      {r.sourceDocument ? <SourcePane recordId={r.id} doc={r.sourceDocument} /> : <div />}
       <div />
       <div className="reading">
         {reading && (
           <div className="notice t-info">
             <b>Extraction is running…</b>
-            <span>The PDF is being read. This page updates itself when it is done.</span>
+            <span>The document is being read. This page updates itself when it is done.</span>
           </div>
         )}
         {!reading && r.status !== 'EXTRACTION_FAILED' && r.status !== 'CANCELLED' && (
@@ -819,6 +823,7 @@ function NoReadingView({ d }: { d: RecordDetail }) {
               <dt>File</dt><dd>{r.sourceDocument.originalFilename}</dd>
               <dt>Pages</dt><dd>{r.sourceDocument.pageCount ?? 'unknown'}</dd>
               <dt>Uploaded by</dt><dd>{r.uploadedBy.name}</dd>
+              <EmailRows r={r} />
               <dt>Correlation id</dt><dd className="mono">{r.correlationId}</dd>
             </dl>
           </section>
@@ -833,13 +838,13 @@ function DraftView({ d }: { d: RecordDetail }) {
   const r = d.record;
   return (
     <div className="split" style={{ ['--split' as string]: '42%' }}>
-      {r.sourceDocument ? <PdfPane recordId={r.id} filename={r.sourceDocument.originalFilename} /> : <div />}
+      {r.sourceDocument ? <SourcePane recordId={r.id} doc={r.sourceDocument} /> : <div />}
       <div />
       <div className="reading">
         <div className="notice t-info">
           <b>Draft — nothing has been read yet</b>
           <span>
-            Check this is the right document, then publish it. Publishing sends the PDF for extraction;
+            Check this is the right document, then publish it. Publishing sends the document for extraction;
             it does not send anything to SAP.
           </span>
         </div>
@@ -851,6 +856,7 @@ function DraftView({ d }: { d: RecordDetail }) {
             <dt>Pages</dt><dd>{r.sourceDocument?.pageCount ?? 'unknown'}</dd>
             <dt>SHA-256</dt><dd className="mono faint">{r.sourceDocument?.contentHash.slice(0, 32)}…</dd>
             <dt>Uploaded by</dt><dd>{r.uploadedBy.name}</dd>
+            <EmailRows r={r} />
             <dt>Correlation id</dt><dd className="mono">{r.correlationId}</dd>
           </dl>
         </section>
@@ -943,5 +949,21 @@ function History({ d }: { d: RecordDetail }) {
         </>
       )}
     </section>
+  );
+}
+
+/** For a PO that arrived by email: who sent it, what the mail was called, and when it came. */
+function EmailRows({ r }: { r: RecordDetail['record'] }) {
+  const m = r.intakeEmail;
+  if (!m) return null;
+  return (
+    <>
+      <dt>Received by email</dt>
+      <dd>
+        {m.fromName ? `${m.fromName} <${m.fromAddress}>` : m.fromAddress}
+        <span className="sub">{new Date(m.receivedAt).toLocaleString()}</span>
+      </dd>
+      <dt>Email subject</dt><dd>{m.subject || <span className="faint">(no subject)</span>}</dd>
+    </>
   );
 }

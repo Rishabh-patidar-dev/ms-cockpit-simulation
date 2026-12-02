@@ -13,8 +13,8 @@ import {
   type HeaderField,
   type LineField,
 } from '../domain/types.js';
-import { blockingIssues, validateRecord, type ValidationIssue } from '../domain/validation.js';
-import { validationOptions } from './validationOptions.js';
+import { blockingIssues, type ValidationIssue } from '../domain/validation.js';
+import { validateRecordWithSheet } from './sheetCheck.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { correlationIdFor, newRecordId } from '../lib/ids.js';
 import { childLogger } from '../lib/logger.js';
@@ -22,7 +22,8 @@ import { writeAudit } from './audit.js';
 import { notifyRecord } from './notifications/notify.js';
 import { mapSapError } from './sap/errorMap.js';
 import { submitToSap } from './sap/outbound.js';
-import { deleteDocument, looksLikePdf, storeDocument } from './storage.js';
+import { deleteDocument, storeDocument } from './storage.js';
+import { detectDocumentKind, MIME_TYPES, unsupportedReason } from './documentKind.js';
 
 const log = childLogger('records');
 
@@ -39,15 +40,17 @@ export const canApprove = (role: Role) => role === 'APPROVER' || role === 'ADMIN
 export async function createRecord(
   actor: Actor,
   file: { buffer: Buffer; originalname: string; mimetype: string },
-  meta: { vendorHint?: string; notes?: string } = {},
+  meta: {
+    vendorHint?: string;
+    notes?: string;
+    /** Set by the Outlook intake: the record came from this email, not from someone's upload. */
+    intakeEmailId?: string;
+  } = {},
 ) {
   // FR-1.2 / NFR-3.4 — validate by content, not by the filename extension.
-  if (!looksLikePdf(file.buffer)) {
-    throw badRequest(
-      'Only PDF files are accepted. This file does not start with a PDF signature.',
-      'NOT_A_PDF',
-    );
-  }
+  // A PO may be a PDF or a spreadsheet (.xlsx, .csv).
+  const kind = detectDocumentKind(file.buffer, file.originalname);
+  if (!kind) throw badRequest(unsupportedReason(file.buffer, file.originalname), 'UNSUPPORTED_FILE');
   if (file.buffer.byteLength > env.MAX_UPLOAD_BYTES) {
     throw badRequest(
       `File is ${(file.buffer.byteLength / 1024 / 1024).toFixed(1)} MB; the limit is ${(
@@ -62,7 +65,7 @@ export async function createRecord(
   // FR-8.1 — allocate the id first so the correlation ID derives from it.
   const recordId = newRecordId();
   const correlationId = correlationIdFor(recordId);
-  const stored = await storeDocument(recordId, file.buffer);
+  const stored = await storeDocument(recordId, file.buffer, kind);
 
   try {
     const record = await prisma.pORecord.create({
@@ -73,11 +76,12 @@ export async function createRecord(
         uploadedById: actor.id,
         vendorHint: meta.vendorHint?.trim() || null,
         notes: meta.notes?.trim() || null,
+        ...(meta.intakeEmailId ? { source: 'EMAIL' as const, intakeEmailId: meta.intakeEmailId } : {}),
         sourceDocument: {
           create: {
             originalFilename: file.originalname,
             storagePath: stored.storagePath,
-            mimeType: 'application/pdf',
+            mimeType: MIME_TYPES[kind],
             byteSize: stored.byteSize,
             contentHash: stored.contentHash,
             // The durable copy — the file at storagePath is only a cache on hosts
@@ -95,7 +99,7 @@ export async function createRecord(
     await writeAudit({
       recordId,
       eventType: 'RECORD_UPLOADED',
-      message: `Uploaded ${file.originalname} (${stored.byteSize} bytes, ${stored.pageCount ?? '?'} page(s))`,
+      message: `${meta.intakeEmailId ? 'Received by email' : 'Uploaded'} ${file.originalname} (${stored.byteSize} bytes, ${kind === 'pdf' ? `${stored.pageCount ?? '?'} page(s)` : kind === 'xlsx' ? 'Excel workbook' : 'CSV file'})`,
       actorId: actor.id,
     });
 
@@ -436,7 +440,7 @@ export async function acknowledgeWarnings(
     throw conflict(`Warnings can only be accepted during review (this record is ${record.status}).`, 'NOT_EDITABLE');
   }
 
-  const issues = await validateRecord(record.header, undefined, validationOptions());
+  const issues = await validateRecordWithSheet(record);
   const { acks, audit } = await loadAcknowledgements(recordId);
   const current = markAcknowledged(issues, acks, audit);
 
@@ -492,7 +496,7 @@ export async function approveRecord(actor: Actor, recordId: string) {
   }
 
   // FR-6.8 — re-validate server-side at the moment of approval, never trust the client.
-  const issues = await validateRecord(record.header, undefined, validationOptions());
+  const issues = await validateRecordWithSheet(record);
   const blocking = blockingIssues(issues);
   if (blocking.length > 0) {
     throw badRequest(
@@ -754,6 +758,7 @@ const recordInclude = {
   header: { include: { lineItems: { orderBy: { lineNumber: 'asc' } } } },
   uploadedBy: { select: { id: true, name: true, email: true } },
   vendorProfile: { select: { id: true, name: true, version: true } },
+  intakeEmail: { select: { fromAddress: true, fromName: true, subject: true, receivedAt: true } },
 } satisfies Prisma.PORecordInclude;
 
 export async function getRecordOrThrow(recordId: string) {
@@ -793,7 +798,7 @@ export async function getRecordDetail(recordId: string) {
     }),
   ]);
 
-  const issues = await validateRecord(record.header, undefined, validationOptions());
+  const issues = await validateRecordWithSheet(record);
 
   /**
    * FR-7.2 / NFR-5.2 — the read, summarised so a reviewer can see at a glance how
@@ -897,6 +902,7 @@ export async function listRecords(filters: ListFilters) {
           },
         },
         uploadedBy: { select: { id: true, name: true } },
+        intakeEmail: { select: { fromAddress: true } },
       },
     }),
     prisma.pORecord.count({ where }),

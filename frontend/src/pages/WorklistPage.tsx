@@ -7,6 +7,8 @@ import { MAX_BATCH, summarise, uploadAndPublishAll, type BatchOutcome } from '..
 import { holdSummary, readyIds, summariseBulk } from '../lib/bulkApprove';
 import { parseDecimal } from '../lib/decimal';
 import { ago } from '../lib/format';
+import { SapLinksPanel } from '../components/SapLinksPanel';
+import { ACCEPT_ATTRIBUTE, isOutlookEmail, refusalFor } from '../lib/fileKinds';
 import { readWorklist, rememberWorklist, writeWorklist, type SortKey, type WorklistState } from '../lib/worklistState';
 import { StatusBadge } from '../components/StatusBadge';
 import { statusTone, toneClass } from '../lib/status';
@@ -58,6 +60,7 @@ export function WorklistPage() {
   // A multi-file drop: progress while it runs, then what happened to each file.
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
   const [report, setReport] = useState<BatchOutcome[] | null>(null);
+  const [showSapLinks, setShowSapLinks] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [over, setOver] = useState(false);
@@ -65,6 +68,44 @@ export function WorklistPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const qc = useQueryClient();
+
+  const { user } = useAuth();
+  // The Outlook intake: emailed POs arrive on their own; the button checks the mailbox now.
+  const mail = useQuery({ queryKey: ['mail-intake'], queryFn: api.mailIntakeStatus, refetchInterval: 30000 });
+  const [mailNote, setMailNote] = useState<string | null>(null);
+  const checkMail = useMutation({
+    mutationFn: api.runMailIntake,
+    onSuccess: (s) => {
+      qc.setQueryData(['mail-intake'], s);
+      qc.invalidateQueries({ queryKey: ['records'] });
+      qc.invalidateQueries({ queryKey: ['counts'] });
+      setMailNote(s.lastError ? `Could not read the mailbox: ${s.lastError}` : null);
+    },
+    onError: (e) => setMailNote(e instanceof Error ? e.message : 'Could not check the mailbox.'),
+  });
+
+  // "Connect Outlook": off to Microsoft's sign-in page, which sends the browser back to /?mail=...
+  const connectOutlook = useMutation({
+    mutationFn: api.connectOutlook,
+    onSuccess: ({ url }) => window.location.assign(url),
+    onError: (e) => setMailNote(e instanceof Error ? e.message : 'Could not start the Outlook sign-in.'),
+  });
+  const canConnect = user?.role === 'ADMIN' || user?.role === 'OPERATIONS';
+  const mailNeedsConnect = !!mail.data?.enabled && mail.data.authMode === 'delegated' &&
+    (!mail.data.connection || /Connect Outlook/.test(mail.data.lastError ?? ''));
+  const [connectResult] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    const outcome = q.get('mail');
+    return outcome === 'connected' || outcome === 'error' ? { ok: outcome === 'connected', detail: q.get('detail') ?? '' } : null;
+  });
+  const [connectNote, setConnectNote] = useState(connectResult);
+  useEffect(() => {
+    if (!connectResult) return;
+    const q = new URLSearchParams(window.location.search);
+    q.delete('mail');
+    q.delete('detail');
+    window.history.replaceState(null, '', `${window.location.pathname}${q.size ? `?${q}` : ''}`);
+  }, [connectResult]);
 
   const active = VIEWS.find((v) => v.key === view)!;
 
@@ -118,8 +159,18 @@ export function WorklistPage() {
 
   const upload = useMutation({
     mutationFn: (file: File) => api.upload(file),
-    onSuccess: (res) => {
+    onSuccess: (res, file) => {
       qc.invalidateQueries({ queryKey: ['records'] });
+      // A spreadsheet holding several POs gives a record per PO: list them all, each a draft to open.
+      if (res.more?.length) {
+        setReport([res, ...res.more].map((r) => ({
+          file: r.source ? `${file.name} › ${r.source}` : file.name,
+          kind: 'draft' as const,
+          recordId: r.record.id,
+          reason: `One of ${res.more!.length + 1} POs in this file. Open it to check and publish.`,
+        })));
+        return;
+      }
       navigate(`/records/${res.record.id}`);
     },
     onError: (err) => setUploadError(err instanceof ApiError ? err.message : 'Upload failed.'),
@@ -162,7 +213,6 @@ export function WorklistPage() {
   // Approving from the list. Approvers only, and only in Needs review, where the question
   // "does this one need looking at?" is the whole point. The server decides what is ready and
   // checks again when it is asked to approve; this just shows its answer.
-  const { user } = useAuth();
   const canBulk = (user?.role === 'APPROVER' || user?.role === 'ADMIN') && view === 'review';
   const reviewIds = useMemo(
     () => rows.filter((r) => r.status === 'NEEDS_REVIEW').map((r) => r.id).slice(0, READINESS_MAX),
@@ -251,12 +301,13 @@ export function WorklistPage() {
       setUploadError('An upload is still running. Add more when it has finished.');
       return;
     }
-    if (files.length === 1) {
+    // One Outlook email can hold several POs, so it goes the batch way: every PO in it is published.
+    if (files.length === 1 && !isOutlookEmail(files[0]!)) {
       const file = files[0]!;
-      // Some sources drop files with an empty MIME type; the server validates the
-      // actual content, so only refuse a file that positively claims to be something else.
-      if (file.type && file.type !== 'application/pdf') {
-        setUploadError(`${file.name} is not a PDF.`);
+      // The server checks the real content; this only refuses a file that is plainly something else.
+      const refused = refusalFor(file);
+      if (refused) {
+        setUploadError(refused);
         return;
       }
       upload.mutate(file);
@@ -344,7 +395,13 @@ export function WorklistPage() {
             <div>
               <h1>Purchase orders</h1>
               <p className="cap">
-                Drop PDFs anywhere on this page &mdash; up to {MAX_BATCH} at once &mdash; or press <kbd>/</kbd> to search.
+                Drop PO files (PDF, Excel, CSV or Outlook email) anywhere on this page &mdash; up to {MAX_BATCH} at once &mdash; or press <kbd>/</kbd> to search.
+                {mail.data?.enabled && !mailNeedsConnect && (
+                  <> POs emailed to <b>{mail.data.mailbox}</b> are added automatically.</>
+                )}
+                {mailNeedsConnect && (
+                  <> Outlook is not connected{canConnect ? '' : ' yet; an admin connects it'}.</>
+                )}
               </p>
             </div>
             <div className="spacer" />
@@ -352,12 +409,44 @@ export function WorklistPage() {
               <input
                 ref={fileRef}
                 type="file"
-                accept="application/pdf"
+                accept={ACCEPT_ATTRIBUTE}
                 multiple
                 hidden
                 // Copied out before the value is cleared: the FileList is live and empties with it.
                 onChange={(e) => { const picked = Array.from(e.target.files ?? []); e.target.value = ''; void takeFiles(picked); }}
               />
+              {mailNeedsConnect && canConnect && (
+                <button
+                  className="quiet sm"
+                  onClick={() => connectOutlook.mutate()}
+                  disabled={connectOutlook.isPending}
+                  title={`Sign in once as ${mail.data?.mailbox || 'the intake mailbox'}, so emailed POs can be read`}
+                >
+                  {connectOutlook.isPending ? 'Opening Microsoft…' : 'Connect Outlook'}
+                </button>
+              )}
+              {mail.data?.enabled && !mailNeedsConnect && user?.role !== 'APPROVER' && (
+                <button
+                  className="quiet sm"
+                  onClick={() => checkMail.mutate()}
+                  disabled={checkMail.isPending}
+                  title={
+                    mail.data.lastRunAt
+                      ? `Last checked ${ago(mail.data.lastRunAt)} ago${mail.data.lastError ? ` (failed: ${mail.data.lastError})` : ''}. The mailbox is also checked every ${mail.data.pollSeconds} s.`
+                      : `The mailbox is checked every ${mail.data.pollSeconds} s.`
+                  }
+                >
+                  {checkMail.isPending ? 'Checking mail…' : 'Check mail'}
+                </button>
+              )}
+              <button
+                className="quiet sm"
+                onClick={() => setShowSapLinks((v) => !v)}
+                aria-pressed={showSapLinks}
+                title="Every order waiting for SAP, with the link to share for each"
+              >
+                SAP links
+              </button>
               <button
                 className="quiet sm"
                 onClick={exportCsv}
@@ -367,7 +456,7 @@ export function WorklistPage() {
                 {exporting ? 'Exporting…' : 'Export CSV'}
               </button>
               <button className="primary" onClick={() => fileRef.current?.click()} disabled={busy}>
-                {batch ? `Uploading ${batch.done} of ${batch.total}…` : upload.isPending ? 'Uploading…' : 'Upload PO PDFs'}
+                {batch ? `Uploading ${batch.done} of ${batch.total}…` : upload.isPending ? 'Uploading…' : 'Upload POs'}
               </button>
             </div>
           </div>
@@ -375,7 +464,16 @@ export function WorklistPage() {
 
         {uploadError && <div className="err" role="alert">{uploadError}</div>}
         {report && <BatchReport outcomes={report} onDismiss={() => setReport(null)} />}
+        {showSapLinks && <SapLinksPanel onClose={() => setShowSapLinks(false)} />}
         {exportError && <div className="err" role="alert">{exportError}</div>}
+        {mailNote && <div className="err" role="alert">{mailNote}</div>}
+        {connectNote && (
+          <div className={connectNote.ok ? 'notice t-ok' : 'err'} role={connectNote.ok ? 'status' : 'alert'} onClick={() => setConnectNote(null)}>
+            {connectNote.ok
+              ? `Outlook connected as ${connectNote.detail}. POs emailed there are now picked up within a minute.`
+              : `Outlook was not connected: ${connectNote.detail}`}
+          </div>
+        )}
         {bulkError && <div className="err" role="alert">{bulkError}</div>}
         {bulkReport && (
           <BulkReport outcomes={bulkReport.outcomes} labels={bulkReport.labels} onDismiss={() => setBulkReport(null)} />
@@ -465,7 +563,7 @@ export function WorklistPage() {
           </div>
         ) : !rows.length ? (
           <div className="empty">
-            {q ? `Nothing matches “${q}”.` : 'Nothing here yet. Drop one or more PO PDFs to get started.'}
+            {q ? `Nothing matches “${q}”.` : 'Nothing here yet. Drop one or more POs (PDF, Excel, CSV or Outlook email) to get started.'}
           </div>
         ) : (
           <div className="ledger-wrap">
@@ -524,25 +622,25 @@ export function WorklistPage() {
                           )}
                         </td>
                       )}
-                      <td>
+                      <td className="c-state">
                         <StatusBadge status={r.status} />
                         {r.currentAttempt > 1 && <span className="sub mono">attempt {r.currentAttempt}</span>}
                       </td>
-                      <td style={{ fontWeight: 500 }}>{r.header?.poNumber ?? <span className="faint">—</span>}</td>
-                      <td>
+                      <td className="c-po" style={{ fontWeight: 500 }}>{r.header?.poNumber ?? <span className="faint">—</span>}</td>
+                      <td className="c-cust">
                         {r.header?.customerName ?? <span className="faint">—</span>}
                         {r.header?.customerCode && <span className="sub mono">{r.header.customerCode}</span>}
                       </td>
-                      <td className="num tnum">{r.header?._count.lineItems ?? 0}</td>
-                      <td className="num tnum">
+                      <td className="num tnum c-lines">{r.header?._count.lineItems ?? 0}</td>
+                      <td className="num tnum c-value">
                         {r.header?.poTotalValue ? (
                           <>{r.header.poTotalValue} <span className="faint">{r.header.currency ?? ''}</span></>
                         ) : (
                           <span className="faint">—</span>
                         )}
                       </td>
-                      <td className="mono">{r.soNumber ?? <span className="faint">—</span>}</td>
-                      <td className="num tnum">
+                      <td className={`mono c-so${r.soNumber ? '' : ' is-empty'}`}>{r.soNumber ?? <span className="faint">—</span>}</td>
+                      <td className="num tnum c-sov">
                         {r.salesOrder ? (
                           <>{r.salesOrder.value} <span className="faint">{r.salesOrder.currency}</span></>
                         ) : (
@@ -550,7 +648,7 @@ export function WorklistPage() {
                         )}
                       </td>
                       {canBulk && (
-                        <td>
+                        <td className="c-bulk">
                           {verdicts?.[r.id] ? (
                             verdicts[r.id]!.clean ? (
                               <span className="ready"><span aria-hidden="true">✓</span> Ready</span>
@@ -564,9 +662,12 @@ export function WorklistPage() {
                           )}
                         </td>
                       )}
-                      <td className="muted">{r.uploadedBy.name}</td>
-                      <td className="mono faint" title={r.correlationId}>{r.correlationId.slice(0, 11)}…</td>
-                      <td className="num muted tnum">{ago(r.statusChangedAt)}</td>
+                      <td className="muted c-by">
+                        {r.uploadedBy.name}
+                        {r.intakeEmail && <span className="sub" title="Received by email from this sender">✉ {r.intakeEmail.fromAddress}</span>}
+                      </td>
+                      <td className="mono faint c-corr" title={r.correlationId}>{r.correlationId.slice(0, 11)}…</td>
+                      <td className="num muted tnum c-age">{ago(r.statusChangedAt)}</td>
                     </tr>
                   );
                 })}

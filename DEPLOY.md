@@ -113,6 +113,7 @@ Expected: `1 migration applied` then `Seeded 4 users and 2 vendor profiles.`
 3. It will ask for the two values marked `sync: false`:
    - `DATABASE_URL` → the session pooler string from step 3
    - `GEMINI_API_KEY` → your key (or leave blank and set `EXTRACTION_PROVIDER=mock`)
+   - `GEMINI_API_KEYS` → optional: several keys, comma-separated. When one is expired, invalid or out of quota the next is used at once
 4. `JWT_SECRET` is generated for you. Don't set it by hand.
 5. Deploy. The first build takes ~5–8 minutes (it installs dependencies and builds
    both the backend and the frontend inside the image).
@@ -183,9 +184,9 @@ flagging is the most interesting thing in the product.
 The Business Command Centre has an HTTPS API for SAP's side: fetch the orders waiting for it, post back the Sales Order or the error. The SAP team needs only [docs/04-sap-api.md](docs/04-sap-api.md) and a key.
 
 1. Make a key (24+ random characters): `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-2. In the Render dashboard, **Environment**, add `SAP_API_KEY` (that key) and `SAP_API_ALLOWED_IPS` (SAP's public address, e.g. `103.44.1.206`; ranges like `103.44.1.0/24` work too). `TRUST_PROXY=3` is already in `render.yaml` (Render puts three proxies in front of the app: one inside the container, Render's router and Cloudflare). To check it, send a call with a wrong key and read the `SAP API call with a missing or wrong key` line in the Render logs: `ip` must be the caller's public address, and `forwardedFor` shows the whole chain.
+2. In the Render dashboard, **Environment**, add `SAP_API_KEY` (that key) and `SAP_API_ALLOWED_IPS` (SAP's public address; since 2026-11-30 that is `49.200.4.238`, with the old `103.44.1.206` kept beside it until it is retired; ranges like `103.44.1.0/24` work too). `TRUST_PROXY=3` is already in `render.yaml` (Render puts three proxies in front of the app: one inside the container, Render's router and Cloudflare). To check it, send a call with a wrong key and read the `SAP API call with a missing or wrong key` line in the Render logs: `ip` must be the caller's public address, and `forwardedFor` shows the whole chain.
 3. **Turn the simulator off:** set `RUN_SAP_SIMULATOR` to `false`. With it on, the demo simulator answers every order itself, before real SAP can, and invents the Sales Order numbers.
-4. Give the SAP team the key (not by email if you can avoid it) and the base URL `https://<your-service>.onrender.com/api/integration/sap`. They can test with `GET /ping`. In ABAP the simplest is an ordinary HTTP login: user `sap` (change it with `SAP_API_USER`), the key as the password. A Bearer or `X-API-Key` header works too.
+4. Give the SAP team the key (not by email if you can avoid it) and the base URL `https://<your-service>.onrender.com/api/integration/sap`. They can test with `GET /ping`. In ABAP the simplest is an ordinary HTTP login: user `sap` by default (change it with `SAP_API_USER`; the hosted service uses `Zarrar01` since 2026-11-30), the key as the password. A Bearer or `X-API-Key` header works too.
 
 After any change to `render.yaml`, look at **Environment** again: a Blueprint sync can put back the values written in the file, so confirm `RUN_SAP_SIMULATOR=false`, `TRUST_PROXY=3` and that `SAP_API_KEY` is still set.
 
@@ -223,6 +224,71 @@ messages rather than losing them.
 
 I could test the email and Teams paths here against stand-in servers (real SMTP, real HTTP), but
 not against Microsoft 365 or a real Teams tenant — the test button is how you confirm yours.
+
+## Outlook email intake (optional)
+
+POs emailed to **hello@innovunglobal.com** become records on their own: the PDF is read by Gemini and lands in **Needs review**, uploaded by "Email intake", so an approver still checks it. The app reads **one folder** of the mailbox, never the rest, and only takes mail from the senders you list.
+
+**In Outlook (the mailbox owner):**
+
+1. Create three folders: `BCC-POC`, `Imported`, `Needs attention` (top level, or under the Inbox).
+2. Add a rule (Settings, Mail, Rules): *From* the customer addresses (or *Subject includes* "PO") **and** *Has attachment*, then *Move to* `BCC-POC`. For a demo, your own address is enough.
+
+**In Microsoft Entra** (entra.microsoft.com, App registrations):
+
+3. New registration: name "Business Command Centre Mail Intake", *Single tenant*. Copy the **Application (client) ID** and **Directory (tenant) ID**.
+4. Certificates & secrets, New client secret (24 months). Copy the **Value** once and put it straight into Render. Do not paste it into chats or email. Note its expiry date: the intake stops when it expires.
+5. Choose how the app gets into the mailbox (`MAIL_AUTH_MODE`):
+   - **`delegated` (default; no Global Administrator needed).** API permissions, Add, Microsoft Graph, **Delegated permissions**: `Mail.ReadWrite` and `offline_access` (plus the default `User.Read`). Authentication, Add a platform, **Web**, redirect URI `https://<the site>/api/mail-intake/oauth/callback` (the Vercel address when the frontend is on Vercel); leave the implicit-flow token boxes unticked. Grant admin consent if the button lets you; otherwise the mailbox owner approves it at sign-in. Later, an Admin or Operations user clicks **Connect Outlook** on the worklist and signs in **as the intake mailbox**; a different Microsoft account is refused. The app can then read only that mailbox. Use this where Microsoft 365 is bought through a reseller such as GoDaddy, which keeps the Global Administrator role to itself.
+   - **`app`.** API permissions, Microsoft Graph, **Application permissions**, `Mail.ReadWrite`, then **Grant admin consent** (Global Administrator or Privileged Role Administrator only). Then restrict the app to this one mailbox; without that, the same secret can read every mailbox in the company. In Exchange Online PowerShell (`Connect-ExchangeOnline` as an admin):
+     ```powershell
+     New-ApplicationAccessPolicy -AppId <client id> -PolicyScopeGroupId hello@innovunglobal.com -AccessRight RestrictAccess -Description "Business Command Centre mail intake"
+     Test-ApplicationAccessPolicy -Identity hello@innovunglobal.com -AppId <client id>   # AccessCheckResult: Granted
+     ```
+     The policy can take up to an hour to apply.
+
+**In Render (Environment):**
+
+6. Add `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MAIL_MAILBOX`, `MAIL_ALLOWED_SENDERS` (e.g. `pavan@millenniumsemi.com,@customer.com`; empty allows anyone) and then `MAIL_INTAKE_ENABLED=true`. The folder names can be changed with `MAIL_SOURCE_FOLDER`, `MAIL_DONE_FOLDER` and `MAIL_ATTENTION_FOLDER`. The service refuses to start if the intake is on and a value is missing.
+7. Delegated only: sign in to the app as an Admin, click **Connect Outlook**, sign in to Microsoft as the intake mailbox and accept. The worklist then says "POs emailed to … are added automatically". The sign-in is kept (encrypted with a key from `JWT_SECRET`) and renews itself while the intake runs; if it is withdrawn (password reset, sessions revoked), the button comes back and the header badge says so. Changing `JWT_SECRET` also means connecting again.
+
+**Check it:** sign in as `admin@cockpit.local`, open **Notifications** (the bell > *All notifications
+& settings*) and press **Send me a test notification**. The page also shows, for Operations and
+administrators, how many emails and Teams messages went out in the last 24 hours and the last error.
+Delivery is retried five times with growing pauses, so a mail server that is briefly down delays
+messages rather than losing them.
+
+I could test the email and Teams paths here against stand-in servers (real SMTP, real HTTP), but
+not against Microsoft 365 or a real Teams tenant — the test button is how you confirm yours.
+
+## Outlook email intake (optional)
+
+POs emailed to **hello@innovunglobal.com** become records on their own: the PDF is read by Gemini and lands in **Needs review**, uploaded by "Email intake", so an approver still checks it. The app reads **one folder** of the mailbox, never the rest, and only takes mail from the senders you list.
+
+**In Outlook (the mailbox owner):**
+
+1. Create three folders: `BCC-POC`, `Imported`, `Needs attention` (top level, or under the Inbox).
+2. Add a rule (Settings, Mail, Rules): *From* the customer addresses (or *Subject includes* "PO") **and** *Has attachment*, then *Move to* `BCC-POC`. For a demo, your own address is enough.
+
+**In Microsoft Entra (needs a Microsoft 365 admin):**
+
+3. entra.microsoft.com, App registrations, New registration: name "Business Command Centre Mail Intake", *Single tenant*, no redirect URI. Copy the **Application (client) ID** and **Directory (tenant) ID**.
+4. Certificates & secrets, New client secret (24 months). Copy the **Value** once and put it straight into Render. Do not paste it into chats or email. Note its expiry date: the intake stops when it expires.
+5. API permissions, Add, Microsoft Graph, **Application permissions**, `Mail.ReadWrite`, then **Grant admin consent**. (ReadWrite, because the app moves handled mail out of the folder.)
+6. Restrict the app to this one mailbox. Without this step, the same secret can read every mailbox in the company. In Exchange Online PowerShell (`Connect-ExchangeOnline` as an admin):
+   ```powershell
+   New-ApplicationAccessPolicy -AppId <client id> -PolicyScopeGroupId hello@innovunglobal.com -AccessRight RestrictAccess -Description "Business Command Centre mail intake"
+   Test-ApplicationAccessPolicy -Identity hello@innovunglobal.com -AppId <client id>   # AccessCheckResult: Granted
+   ```
+   The policy can take up to an hour to apply. (Microsoft's newer "RBAC for Applications" does the same job.)
+
+**In Render (Environment):**
+
+7. Add `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MAIL_ALLOWED_SENDERS` (e.g. `pavan@millenniumsemi.com,@customer.com`; empty allows anyone) and then `MAIL_INTAKE_ENABLED=true`. `MAIL_MAILBOX` is already in `render.yaml`. The folder names can be changed with `MAIL_SOURCE_FOLDER`, `MAIL_DONE_FOLDER` and `MAIL_ATTENTION_FOLDER`. The service refuses to start if the intake is on and a value is missing.
+
+**Check it:** email a sample PO from an allowed address. Within about a minute (`MAIL_POLL_MS`, default 60 s; **Check mail** on the worklist checks at once) it appears in the worklist with the sender under "Uploaded by", and the mail moves to `Imported`. A mail from an unlisted sender, or with no PDF, goes to `Needs attention` untouched. Sign-in or permission problems show in the header badge ("mailbox" failing), in the bell for Operations and Admin, and in the Render logs (`mail-intake`), each with the setting to check.
+
+Rules worth knowing: every PDF attachment in a mail becomes its own record (up to 50 per mail); other attachments are ignored; a PDF identical to one already in the system stays a **draft**, as with a drag-and-drop upload; a mail is never imported twice, even if it is moved back into the folder.
 
 ## Limits you must know
 
