@@ -30,6 +30,8 @@ interface TestPo {
   file: string;
   poNumber: string;
   lines: Line[];
+  /** Print a Plant column and the customer code, so nothing has to be filled in on review. */
+  withPlantAndCustomer?: boolean;
 }
 
 const PO_DATE = '30/11/2026';
@@ -47,6 +49,15 @@ const TEST_POS: TestPo[] = [
     lines: [
       { material: 'FG228', description: 'Finished good FG228', qty: 50, uom: 'ST', price: 200 },
       { material: 'SF-FL-CWEIGHT', description: 'Semi-finished counterweight', qty: 20, uom: 'ST', price: 110 },
+    ],
+  },
+  {
+    file: 'sap-test-4-email.pdf',
+    poNumber: '6100000204',
+    withPlantAndCustomer: true,
+    lines: [
+      { material: 'FG111_A', description: 'Finished good FG111_A', qty: 30, uom: 'LM', price: 500 },
+      { material: 'FG228', description: 'Finished good FG228', qty: 15, uom: 'ST', price: 200 },
     ],
   },
   {
@@ -79,6 +90,7 @@ function buildPo(po: TestPo): Buffer {
   drop(10);
 
   add(`PO Number: ${po.poNumber}`, { bold: true });
+  if (po.withPlantAndCustomer) add('Customer Code: 17100001');
   add(`PO Date: ${PO_DATE}`);
   add(`Requested Delivery Date: ${DELIVERY_DATE}`);
   add('Currency: INR');
@@ -92,10 +104,13 @@ function buildPo(po: TestPo): Buffer {
   drop(14);
 
   // Columns: Item | Material | Description | Qty | Unit | Unit Price | Amount
-  const c = { item: 50, mat: 85, desc: 190, qtyR: 395, uom: 405, priceR: 490, amtR: 560 };
+  const c = po.withPlantAndCustomer
+    ? { item: 50, mat: 80, desc: 165, plant: 330, qtyR: 395, uom: 405, priceR: 490, amtR: 560 }
+    : { item: 50, mat: 85, desc: 190, plant: 0, qtyR: 395, uom: 405, priceR: 490, amtR: 560 };
   at_('Item', c.item, { bold: true });
   at_('Material', c.mat, { bold: true });
   at_('Description', c.desc, { bold: true });
+  if (po.withPlantAndCustomer) at_('Plant', c.plant, { bold: true });
   right('Qty', c.qtyR, { bold: true });
   at_('Unit', c.uom, { bold: true });
   right('Unit Price', c.priceR, { bold: true });
@@ -109,6 +124,7 @@ function buildPo(po: TestPo): Buffer {
     at_(String(i + 1), c.item);
     at_(l.material, c.mat);
     at_(l.description, c.desc);
+    if (po.withPlantAndCustomer) at_('1710', c.plant);
     right(String(l.qty), c.qtyR);
     at_(l.uom, c.uom);
     right(money(l.price), c.priceR);
