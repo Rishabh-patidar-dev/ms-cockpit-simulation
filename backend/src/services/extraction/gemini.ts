@@ -104,13 +104,16 @@ export function configuredKeys(list: string = env.GEMINI_API_KEYS, single: strin
 
 /**
  * A fault of the key rather than of the request or of Gemini's load: expired, invalid, not
- * allowed, or out of quota (per minute or per day). With several keys the next one is used at
+ * allowed, refused for the server's location, or out of quota (per minute or per day). With several keys the next one is used at
  * once; with one, the error is handled as before (a quota error is waited out).
  */
 export function isKeyProblem(err: unknown): boolean {
   const status = (err as { status?: number })?.status;
   const msg = String((err as Error)?.message ?? '');
   if (status === 401 || status === 403 || status === 429) return true;
+  // "User location is not supported" (400 FAILED_PRECONDITION): Google refuses this key's project from
+  // where the server is, typically a free-tier key. Another key (a paid project) can still work.
+  if (/User location is not supported/i.test(msg)) return true;
   return /API[_ ]key (expired|not valid|invalid)|API_KEY_INVALID|API_KEY_EXPIRED|PERMISSION_DENIED|UNAUTHENTICATED|CONSUMER_SUSPENDED|RESOURCE_EXHAUSTED|exceeded your current quota|"code":\s*(401|403|429)/i.test(msg);
 }
 

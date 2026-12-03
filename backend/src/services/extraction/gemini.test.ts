@@ -165,6 +165,18 @@ describe('several keys', () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("passes over a key Google refuses for the server's location (a free-tier key) and uses the next", async () => {
+    const refused = () => {
+      throw Object.assign(new Error('{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}'), { status: 400 });
+    };
+    const p = new GeminiExtractionProvider(['new-free-key', 'paid-key']);
+    answers = [refused, ok, ok];
+    await p.extract(pdfReq, noSleep);
+    await p.extract(pdfReq, noSleep);
+    expect(calls).toHaveLength(3);
+    expect(noSleep).not.toHaveBeenCalled();
+  });
+
   it('when every key is spent, still tries the fallback model, then says why', async () => {
     answers = [spent, spent, spent, spent];
     const err = await new GeminiExtractionProvider(['k1', 'k2']).extract(pdfReq, noSleep).catch((e) => e);
