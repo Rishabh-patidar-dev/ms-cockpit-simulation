@@ -14,7 +14,9 @@ async function forward(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const path = url.searchParams.get('p') ?? '';
   if (!ALLOWED.test(path)) return new Response('Not found', { status: 404 });
+  // The rewrite's own parameters (p, and the :path* capture Vercel adds as "path") are not Google's.
   url.searchParams.delete('p');
+  url.searchParams.delete('path');
 
   const headers = new Headers();
   for (const name of PASS_HEADERS) {
