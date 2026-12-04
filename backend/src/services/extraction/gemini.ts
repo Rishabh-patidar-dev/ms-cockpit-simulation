@@ -157,7 +157,10 @@ export class GeminiExtractionProvider implements ExtractionProvider {
         'No Gemini API key is set. Set GEMINI_API_KEYS (or GEMINI_API_KEY) in backend/.env, or set EXTRACTION_PROVIDER=mock to run without it.',
       );
     }
-    this.clients = keys.map((apiKey) => new GoogleGenAI({ apiKey }));
+    // GEMINI_BASE_URL sends the calls through a forwarder (api/gemini.ts on Vercel) when Google
+    // refuses this host's location; empty calls Google directly.
+    const httpOptions = env.GEMINI_BASE_URL ? { baseUrl: env.GEMINI_BASE_URL.replace(/\/+$/, '') } : undefined;
+    this.clients = keys.map((apiKey) => new GoogleGenAI({ apiKey, ...(httpOptions ? { httpOptions } : {}) }));
     this.restingUntil = keys.map(() => 0);
   }
 

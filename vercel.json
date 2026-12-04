@@ -5,7 +5,25 @@
   "outputDirectory": "frontend/dist",
   "framework": null,
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://bcc-outlook-intake.onrender.com/api/:path*" },
-    { "source": "/((?!assets/).*)", "destination": "/index.html" }
+    {
+      "source": "/api/gemini/:path*",
+      "destination": "/api/gemini?p=:path*"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://bcc-outlook-intake.onrender.com/api/:path*"
+    },
+    {
+      "source": "/((?!assets/).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "functions": {
+    "api/gemini.ts": {
+      "maxDuration": 300
+    }
+  },
+  "regions": [
+    "iad1"
   ]
 }

@@ -53,6 +53,11 @@ const schema = z.object({
    * answers are not billed, so waiting them out costs time, not money. Empty: no fallback.
    */
   GEMINI_FALLBACK_MODEL: z.string().default('gemini-3.5-flash'),
+  /**
+   * Where Gemini calls go instead of Google directly, e.g. https://bcc-outlook-intake.vercel.app/api/gemini
+   * (api/gemini.ts): for when Google answers "User location is not supported" to this host. Empty: direct.
+   */
+  GEMINI_BASE_URL: z.string().optional().default(''),
   /** How many times an overloaded or rate-limited call is waited out before the attempt fails. */
   EXTRACTION_OVERLOAD_RETRIES: int(4),
   /**
